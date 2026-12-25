@@ -10,6 +10,8 @@
 import { N6 } from './globeGrid';
 import { BENT, BEVEL, GAP } from './globeCurves';
 import { COARSE, touchesLarger } from './globeCells';
+import { middleOf, TRI_SIZES, type GlobeTriangles } from './globeTriangles';
+import type { TriSet } from '../types/TriSet';
 import type { CellSet } from '../types/CellSet';
 import type { GlobeGrid } from '../types/GlobeGrid';
 import type { SeaField } from '../types/SeaField';
@@ -47,7 +49,43 @@ function coastOf(g: GlobeGrid, land: Uint8Array): Float32Array {
   return c;
 }
 
-export function seaField(g: GlobeGrid, land: Uint8Array, st: SeaState, on: CellSet['on']): SeaField {
+/** The larger cells of one size: flat plates that the sea around them has to meet. */
+interface Plates {
+  reach: number;
+  sides: 6 | 3;
+  corners: Float32Array;
+  /** The point whose waves it shows, its middle, how far the water beside it lies below its top, and its first corner. */
+  all: { c: number; x: number; y: number; z: number; lip: number; corner: number }[];
+}
+
+function* hexagonPlates(g: GlobeGrid, on: CellSet['on']): Generator<Plates> {
+  for (const lv of COARSE) {
+    const o = on[lv];
+    if (!o) continue;
+    const all: Plates['all'] = [], foot = BEVEL[lv] + GAP;
+    for (let c = 0; c < o.length; c++)
+      // The foot of its bevel, where the water beside it starts (the same drop as in the lists of globeHang.ts).
+      if (o[c]) all.push({ c, x: g.P[c * 3]!, y: g.P[c * 3 + 1]!, z: g.P[c * 3 + 2]!, lip: foot + (touchesLarger(g, c, lv, on) ? BENT[lv] : 0), corner: c * 6 });
+    yield { reach: REACH[lv], sides: 6, corners: g.L[lv].C, all };
+  }
+}
+
+/** Triangles from size 2 on, as large as hexagons of level 5 and more. They never overlap, so none is bent. */
+function* trianglePlates(g: GlobeGrid, set: TriSet, grid: GlobeTriangles): Generator<Plates> {
+  for (let k = TRI_SIZES; k >= 2; k--) {
+    const lv = (7 - k) as 2 | 3 | 4 | 5, C = grid.corners[k]!;
+    const all: Plates['all'] = [];
+    for (let q = 0; q < set.items.length; q += 2) {
+      if (set.items[q] !== k) continue;
+      const t = set.items[q + 1]!, o = t * 9;
+      const x = C[o]! + C[o + 3]! + C[o + 6]!, y = C[o + 1]! + C[o + 4]! + C[o + 7]!, z = C[o + 2]! + C[o + 5]! + C[o + 8]!, l = Math.hypot(x, y, z);
+      all.push({ c: Math.floor(grid.sector[middleOf(k, t)]! / 6), x: x / l, y: y / l, z: z / l, lip: BEVEL[lv] + GAP, corner: t * 3 });
+    }
+    yield { reach: REACH[lv], sides: 3, corners: C, all };
+  }
+}
+
+export function seaField(g: GlobeGrid, land: Uint8Array, st: SeaState, on: CellSet['on'], tris?: { set: TriSet; grid: GlobeTriangles }): SeaField {
   const P = g.P, nb = g.L[6].nb, coast = coastOf(g, land);
   const H = st.H.slice(), F = st.F.slice(), L = new Float32Array(N6);
   // Sums of the larger hexagons' values around each point; its own value weighs 1.
@@ -64,24 +102,20 @@ export function seaField(g: GlobeGrid, land: Uint8Array, st: SeaState, on: CellS
   const stamp = new Int32Array(N6).fill(-1);
   const m = new Float64Array(18);
   let queue: number[] = [];
-  for (const lv of COARSE) {
-    const o = on[lv];
-    if (!o) continue;
-    for (let c = 0; c < o.length; c++)
-      if (o[c]) {
-        settle(c);
-        done[c] = 1;
-      }
-    const C = g.L[lv].C, reach = REACH[lv], foot = BEVEL[lv] + GAP;
-    for (let c = 0; c < o.length; c++) {
-      if (!o[c]) continue;
-      // The foot of its bevel, where the water beside it starts (the same drop as in the lists of globeHang.ts).
-      const lip = foot + (touchesLarger(g, c, lv, on) ? BENT[lv] : 0);
-      const x = P[c * 3]!, y = P[c * 3 + 1]!, z = P[c * 3 + 2]!;
-      // The six edges as planes through the centre of the globe, facing outwards.
+  let mark = 0;
+  for (const plates of tris ? trianglePlates(g, tris.set, tris.grid) : hexagonPlates(g, on)) {
+    for (const { c } of plates.all) {
+      settle(c);
+      done[c] = 1;
+    }
+    const { reach } = plates;
+    for (const { c, x, y, z, lip, corner } of plates.all) {
+      // The edges as planes through the centre of the globe, facing outwards.
+      m.fill(0);
       let inner = 9;
-      for (let k = 0; k < 6; k++) {
-        const a = (c * 6 + k) * 3, b = (c * 6 + ((k + 1) % 6)) * 3;
+      const C = plates.corners, n = plates.sides;
+      for (let k = 0; k < n; k++) {
+        const a = (corner + k) * 3, b = (corner + ((k + 1) % n)) * 3;
         let nx = C[a + 1]! * C[b + 2]! - C[a + 2]! * C[b + 1]!, ny = C[a + 2]! * C[b]! - C[a]! * C[b + 2]!, nz = C[a]! * C[b + 1]! - C[a + 1]! * C[b]!;
         const l = Math.hypot(nx, ny, nz);
         // A pentagon repeats a corner: that edge has no length and does not count.
@@ -94,8 +128,9 @@ export function seaField(g: GlobeGrid, land: Uint8Array, st: SeaState, on: CellS
         m[k * 3 + 2] = nz;
         if (s) inner = Math.min(inner, -(nx * x + ny * y + nz * z));
       }
+      mark++;
       queue = [c];
-      stamp[c] = c + lv * N6;
+      stamp[c] = mark;
       for (let q = 0; q < queue.length; q++) {
         const i = queue[q]!;
         const px = P[i * 3]!, py = P[i * 3 + 1]!, pz = P[i * 3 + 2]!;
@@ -104,8 +139,8 @@ export function seaField(g: GlobeGrid, land: Uint8Array, st: SeaState, on: CellS
         if (d >= reach) continue;
         for (let k = 0; k < 6; k++) {
           const j = nb[i * 6 + k]!;
-          if (j < 0 || land[j] || stamp[j] === c + lv * N6) continue;
-          stamp[j] = c + lv * N6;
+          if (j < 0 || land[j] || stamp[j] === mark) continue;
+          stamp[j] = mark;
           queue.push(j);
         }
         if (done[i]) continue;

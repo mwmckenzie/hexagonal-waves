@@ -13,7 +13,7 @@ export interface GlobeGrid {
   near: Record<2 | 3 | 4 | 5, Int32Array>;
   /** For each cell of a finer level: the up to three cells of a coarser level it touches. over[fine][coarse]. */
   over: Record<3 | 4 | 5 | 6, Partial<Record<2 | 3 | 4 | 5, Int32Array>>>;
-  /** The triangles of level 4 (for the "Triangles" choice): 3 point indices each. */
-  tris4: Int32Array;
+  /** The triangles between the points of level 6: 3 point indices each; their middles are the corners of the hexagons. */
+  tris6: Int32Array;
 }
 

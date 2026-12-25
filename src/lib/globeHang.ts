@@ -16,6 +16,8 @@
  */
 import { levelOfSlot, touchesLarger } from './globeCells';
 import { LEVELS } from './globeGrid';
+import { middleOf, type GlobeTriangles } from './globeTriangles';
+import type { TriSet } from '../types/TriSet';
 import { BENT, BEVEL, GAP } from './globeCurves';
 import type { CellSet } from '../types/CellSet';
 import type { CellSlots } from '../types/CellSlots';
@@ -82,8 +84,31 @@ export function hangsOf(g: GlobeGrid, ons: CellSet['on'][], rock: boolean): Hang
   return f;
 }
 
+/**
+ * The instance list of the triangles. They fit without overlap, so they need no surface lists: in place of the three list
+ * references stand the point beside its own towards which its middle lies, and twice its own point. A smaller triangle
+ * under a larger one that comes or leaves (modes 3 and 4) waits a little lower. Between hexagons and triangles every
+ * triangle does that, so the sea never opens.
+ */
+function triangleEntries(g: GlobeGrid, land: Uint8Array, slots: CellSlots, a: TriSet | undefined, c: TriSet | undefined, grid: GlobeTriangles): number[] {
+  const out: number[] = [];
+  const nb = g.L[6].nb;
+  const put = (k: number, t: number, mode: number) => {
+    const q = grid.sector[middleOf(k, t)]!, i = Math.floor(q / 6), j = nb[q]!;
+    const address = k ? slots.triAt[k]! + t * 3 : slots.triAt[0]! + grid.sector[t]!;
+    out.push(i, (address | (mode << 20)) >>> 0, (land[j] ? i : j) * 16, i * 16, i * 16, i);
+  };
+  /** Each triangle of `x`, with the size of what `y` has at its first smallest triangle. */
+  const each = (x: TriSet, y: TriSet | undefined, f: (k: number, t: number, there: number) => void) => {
+    for (let q = 0; q < x.items.length; q += 2) f(x.items[q]!, x.items[q + 1]!, y ? y.size[x.items[q + 1]! * 4 ** x.items[q]!]! : 254);
+  };
+  if (c) each(c, a, (k, t, was) => put(k, t, was === k ? 0 : was > k && was !== 255 ? 4 : 2));
+  if (a && a !== c) each(a, c, (k, t, is) => is !== k && put(k, t, is > k && is !== 255 ? 3 : 1));
+  return out;
+}
+
 /** The instance list and the surface lists from the cells before (`a`, or null) to the cells after (`c`). */
-export function transitionList(g: GlobeGrid, land: Uint8Array, slots: CellSlots, a: CellSet | null, c: CellSet, h: HangSettings): GlobeTransition {
+export function transitionList(g: GlobeGrid, land: Uint8Array, slots: CellSlots, a: CellSet | null, c: CellSet, h: HangSettings, tri?: GlobeTriangles): GlobeTransition {
   const same = !a || a === c;
   const oa = (a ?? c).on;
   const ob = c.on;
@@ -98,7 +123,8 @@ export function transitionList(g: GlobeGrid, land: Uint8Array, slots: CellSlots,
     for (const v of q) H.push(v);
     return (p * 16 + q.length / 4) >>> 0;
   };
-  const n = c.list.length / 2 + (same ? 0 : a!.list.length / 2);
+  const tris = c.tris || a?.tris ? triangleEntries(g, land, slots, same ? c.tris : a!.tris, c.tris, tri!) : [];
+  const n = c.list.length / 2 + (same ? 0 : a!.list.length / 2) + tris.length / ENTRY;
   const m = new Uint32Array(n * ENTRY);
   let w = 0;
   const put = (x: number, i: number, mode: number) => {
@@ -129,6 +155,8 @@ export function transitionList(g: GlobeGrid, land: Uint8Array, slots: CellSlots,
       put(x, a!.list[k + 1]!, l && touchesLarger(g, a!.list[k + 1]!, l, ob) ? 3 : 1);
     }
   }
+  m.set(tris, w);
+  w += tris.length;
   const most = Math.max(fA.most, fB.most, fU.most);
   const crowd = (fA === fB ? 0 : fA.crowd) + fB.crowd + fU.crowd;
   return { list: m.subarray(0, w), lists: new Float32Array(H), after: fB, most, crowd };

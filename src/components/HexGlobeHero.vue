@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { globeShared } from '../lib/globeData';
 import { HexGlobe, MAX_ZOOM } from '../lib/hexGlobe';
 import { fill } from '../lib/template';
 import { FIRST_STEP_SECONDS, timeMs } from '../lib/globeTiming';
 import { HOUR, nearestMoment } from '../data/timeline';
 import { text as c } from '../content';
+import type { CellMode } from '../types/CellMode';
 import type { GlobeReading } from '../types/GlobeReading';
 import type { GlobeShared } from '../types/GlobeShared';
 import type { GlobeSwitch } from '../types/GlobeSwitch';
@@ -47,6 +48,9 @@ const zoom = ref(1);
 const at = ref(0);
 /** The time controls stand out for a while after they were used. */
 const awake = ref(true);
+/** The time controls are folded into one small button. */
+const folded = ref(false);
+const fold = ref<HTMLButtonElement | null>(null);
 let rest = 0;
 let tk = 0;
 let clock = 0;
@@ -165,7 +169,9 @@ function viewNow() {
   return { ...base, zoom: base.zoom * zoom.value };
 }
 
-const mode = () => (tri.value ? 'tri' : on.value.size ? 'size' : 'even') as 'tri' | 'size' | 'even';
+const mode = () => (tri.value ? (on.value.size ? 'tri' : 'tri-even') : on.value.size ? 'size' : 'even') as CellMode;
+/** The texts speak of hexagons; with triangles on the globe they say so. */
+const named = (s: string) => (tri.value ? s.replace(/hexagon/g, 'triangle').replace(/Hexagon/g, 'Triangle') : s);
 function setShape(t: boolean) {
   tri.value = t;
   g?.set({ mode: mode() });
@@ -199,6 +205,13 @@ function deselect() {
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && picked.value) deselect();
+}
+
+async function setFolded(v: boolean) {
+  folded.value = v;
+  wakeDock();
+  await nextTick();
+  fold.value?.focus({ preventScroll: true });
 }
 
 /** Keeps the time controls clear while they are touched, and for three seconds after. */
@@ -341,7 +354,7 @@ onBeforeUnmount(() => {
       <div v-show="tab === 'layers'">
         <ul class="dm">
           <li v-for="s in c.switches" :key="s.key">
-            <button type="button" role="switch" class="sw1" :aria-checked="on[s.key]" @click="flip(s.key)"><i></i><b>{{ s.name }}</b><span>{{ s.text }}</span></button>
+            <button type="button" role="switch" class="sw1" :aria-checked="on[s.key]" @click="flip(s.key)"><i></i><b>{{ named(s.name) }}</b><span>{{ s.text }}</span></button>
           </li>
         </ul>
         <div class="lim" :hidden="!on.color">
@@ -376,12 +389,12 @@ onBeforeUnmount(() => {
     </div>
     <div class="foot">
       <div class="say" :class="{ hint: say === c.pickHint }">
-        <p aria-live="polite">{{ say }}</p>
+        <p aria-live="polite">{{ named(say) }}</p>
         <button v-if="picked" type="button" class="x" :aria-label="c.deselect" :title="c.deselect" @click="deselect"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" /></svg></button>
       </div>
       <div
         class="dock"
-        :class="{ awake: awake || loading || data?.kind === 'made-up' }"
+        :class="{ folded, awake: awake || loading || data?.kind === 'made-up' }"
         @pointerdown="wakeDock(true)"
         @pointermove="wakeDock($event.buttons > 0)"
         @pointerup="wakeDock()"
@@ -389,7 +402,12 @@ onBeforeUnmount(() => {
         @pointerleave="wakeDock()"
         @keydown="wakeDock()"
       >
-        <div class="tm">
+        <button ref="fold" type="button" class="fold" :aria-expanded="!folded" :aria-label="folded ? [c.larger, when, relative].filter(Boolean).join(', ') : c.smaller" :title="folded ? c.larger : c.smaller" @click="setFolded(!folded)">
+          <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 3l7 6 7-6" /></svg>
+          <span v-if="folded"><b>{{ when }}</b> {{ loading ? c.loading : relative }}</span>
+        </button>
+        <p v-if="folded && data?.kind === 'made-up'" class="status warn">{{ status }}</p>
+        <div v-show="!folded" class="tm">
           <div class="keys">
             <button type="button" class="gb play" :disabled="!data || none" @click="flip('time')">{{ on.time ? c.pause : c.play }}</button>
             <button v-if="real" type="button" class="gb" :disabled="none" @click="stopAt(nowStep)">{{ c.now }}</button>
@@ -420,7 +438,7 @@ onBeforeUnmount(() => {
             <span>{{ loading ? c.loading : relative }}</span>
           </p>
         </div>
-        <p class="status" :class="{ warn: data?.kind === 'made-up' }">{{ status }}</p>
+        <p v-show="!folded" class="status" :class="{ warn: data?.kind === 'made-up' }">{{ status }}</p>
       </div>
     </div>
   </div>
@@ -598,6 +616,7 @@ onBeforeUnmount(() => {
   padding: 0 24px max(16px, env(safe-area-inset-bottom));
 }
 .dock {
+  position: relative;
   align-self: stretch;
   pointer-events: auto;
   background: rgba(24, 24, 24, 0.9);
@@ -605,6 +624,64 @@ onBeforeUnmount(() => {
   padding: 12px 24px 9px;
   opacity: 0.6;
   transition: opacity 0.5s;
+}
+.fold {
+  font: inherit;
+  color: #f4f8fb;
+  cursor: pointer;
+}
+/* A tab on the upper edge of the time controls. */
+.dock:not(.folded) .fold {
+  position: absolute;
+  top: -15px;
+  left: calc(50% - 32px);
+  width: 64px;
+  height: 27px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: #2b2b2b;
+  border: 2px solid #b9b9b9;
+  border-radius: 99px;
+}
+/* Larger than it looks, for fingers. */
+.dock:not(.folded) .fold::after {
+  content: '';
+  position: absolute;
+  inset: -12px -10px -6px;
+}
+.fold svg {
+  display: block;
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dock.folded {
+  align-self: center;
+  padding: 0;
+  border-radius: 99px;
+}
+.dock.folded .fold {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 20px;
+  background: none;
+  border: 0;
+  border-radius: 99px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.dock.folded .fold svg {
+  transform: rotate(180deg);
+}
+.dock.folded .status {
+  margin: 0;
+  padding: 0 20px 10px;
 }
 .dock.awake,
 .dock:has(:focus-visible) {
@@ -930,6 +1007,7 @@ onBeforeUnmount(() => {
     padding-bottom: 28px;
   }
   .foot {
+    gap: 24px;
     padding: 0 12px max(12px, env(safe-area-inset-bottom));
   }
   .dock {

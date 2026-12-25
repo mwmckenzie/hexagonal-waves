@@ -175,7 +175,7 @@ export class HexGlobe {
   private mark(): void {
     this.marks = [];
     if (!this.place || !this.list) return;
-    const { stays, leaves } = hexagonAt(this.list, this.shared.corners.data, this.place);
+    const { stays, leaves } = hexagonAt(this.list, this.shared, this.place);
     if (stays >= 0) this.marks.push(stays);
     if (leaves >= 0) this.marks.push(leaves);
   }

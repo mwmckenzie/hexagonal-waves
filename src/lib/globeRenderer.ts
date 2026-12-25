@@ -152,12 +152,13 @@ export class GlobeRenderer {
     const P = this.shared.P, m = this.list, I = this.ids;
     // The larger hexagons first (with a real bevel), then the smallest ones, the land and the triangles.
     const small = this.shared.slots.level[6] * 6;
+    const { tri, triAt } = this.shared.slots;
     let n = 0;
     const zx = M[2]!, zy = M[5]!, zz = M[8]!;
     for (const big of [true, false]) {
       for (let i = 0; i < m.length; i += ENTRY) {
-        const w0 = m[i + 1]!, md = (w0 >>> 20) & 7;
-        if ((w0 & 1048575) < small !== big || (d.mix >= 1 && (md === 1 || md === 3))) continue;
+        const w0 = m[i + 1]!, md = (w0 >>> 20) & 7, at = w0 & 1048575;
+        if ((at < small || (at >= tri * 6 && at < triAt[1]!)) !== big || (d.mix >= 1 && (md === 1 || md === 3))) continue;
         const v = m[i]! * 3;
         if (P[v]! * zx + P[v + 1]! * zy + P[v + 2]! * zz > d.cull) {
           for (let k = 0; k < PER; k++) I[n * PER + k] = m[i + 1 + k]!;
@@ -210,7 +211,7 @@ export class GlobeRenderer {
     gl.uniform1f(u.base!, BASE);
     const L = Math.hypot(-0.45, 0.62, 0.62);
     gl.uniform3f(u.sun!, -0.45 / L, 0.62 / L, 0.62 / L);
-    gl.uniform1i(u.triAt!, this.shared.slots.tri * 6);
+    gl.uniform3i(u.triAt!, tri * 6, triAt[0]!, small);
     this.from(0);
     if (this.bevelled) gl.drawArraysInstanced(gl.TRIANGLES, 0, BEVEL_VERTS, this.bevelled);
     this.from(this.bevelled);

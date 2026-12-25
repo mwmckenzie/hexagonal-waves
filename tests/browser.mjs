@@ -135,6 +135,13 @@ async function controls() {
   await p.waitForTimeout(400);
   check('controls: they fade when left alone and come back under the mouse', (await seen()) === 1);
 
+  await p.click('.fold');
+  const small = await p.locator('.dock').boundingBox();
+  check('controls: the arrow folds them into a small button at the bottom', small.height < 60 && small.width < 420 && small.y > 620, `${Math.round(small.width)} x ${Math.round(small.height)}, ${await text(p, '.fold')}`);
+  check('controls: folded, the play button cannot be reached', !(await p.locator('.play').isVisible()));
+  await p.keyboard.press('Enter');
+  check('controls: and opens them again, by keyboard too', await p.locator('.play').isVisible());
+
   await p.click('.play');
   const c = await p.locator('canvas').boundingBox();
   const pick = () => p.mouse.click(c.x + c.width * 0.72, c.y + c.height * 0.45);
@@ -156,6 +163,7 @@ async function controls() {
   for (const name of ['Rocking boats', 'Triangles', 'Hexagons', 'Pistons']) {
     await p.click(`.vw >> text="${name}"`);
     await p.waitForTimeout(1100);
+    if (name === 'Triangles') check('view: the texts name the triangles', (await text(p, '.say')) === 'Pick any triangle to read its waves.', await text(p, '.say'));
   }
   check('view: shapes and movements, no list cut off', (await state(p)).crowd === 0);
   await p.click('.hide');

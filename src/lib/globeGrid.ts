@@ -44,7 +44,6 @@ export function buildGrid(): GlobeGrid {
     F0.push(0, a, b, a, c, b, b, c, d, 11, d, c);
   }
   F = F0;
-  let tris4 = new Int32Array(0);
   const L = {} as Record<GridLevelNo, GridLevel>;
 
   /** Cells of one level from its triangles: corners in order around each point, and the neighbours. */
@@ -122,7 +121,6 @@ export function buildGrid(): GlobeGrid {
       G[g++] = x; G[g++] = y; G[g++] = z;
     }
     F = G;
-    if (lv === 4) tris4 = G.slice();
     if (lv >= 2) finish(lv as GridLevelNo, F);
   }
 
@@ -183,7 +181,7 @@ export function buildGrid(): GlobeGrid {
       over[lv][l as 2 | 3 | 4 | 5] = O;
     }
   }
-  return { P, up, L, near, over, tris4 };
+  return { P, up, L, near, over, tris6: F as Int32Array };
 }
 
 /** The point of a level nearest to direction (x, y, z), by walking over neighbours from a starting point. */

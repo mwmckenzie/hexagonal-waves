@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildGrid, cellAt, N6 } from '../src/lib/globeGrid';
 import { readLand } from '../src/lib/globeLand';
-import { cellSlots, chooseCells } from '../src/lib/globeCells';
+import { buildTriangles, middleOf, T0, triCount } from '../src/lib/globeTriangles';
+import { cellSlots, chooseCells, cornersAt } from '../src/lib/globeCells';
+import { seaField } from '../src/lib/globeField';
 import { transitionList } from '../src/lib/globeHang';
 import { hexagonAt } from '../src/lib/globeMark';
 import { cornerTexture } from '../src/lib/globeTextures';
@@ -91,7 +93,7 @@ describe('hexagons', () => {
 
 describe('real sea on the globe', () => {
   it('two real moments: finite everywhere, all sizes of hexagon, no list of surfaces cut off', async () => {
-    const slots = cellSlots(g);
+    const slots = cellSlots();
     const a = seaState(g, land, frameStep(await gunzip(file('./fixtures/frame-a.bin')), g.P, land));
     const b = seaState(g, land, frameStep(await gunzip(file('./fixtures/frame-b.bin')), g.P, land), phaseOf(a));
     for (const s of [a, b]) for (const v of [s.H, s.T, s.D, s.F]) expect(v.every(Number.isFinite)).toBe(true);
@@ -100,22 +102,26 @@ describe('real sea on the globe', () => {
     const t = transitionList(g, land, slots, A, B, { previous: null, now: false, rock: false });
     expect(t.crowd).toBe(0);
     // Boats and triangles come from the View tab.
-    const tri = chooseCells(g, land, b, 'tri', slots);
+    const grid = buildTriangles(g);
+    const tri = chooseCells(g, land, b, 'tri', slots, grid);
     expect(transitionList(g, land, slots, A, B, { previous: null, now: false, rock: true }).crowd).toBe(0);
 
     // The middle of every hexagon in use finds that hexagon, during a change as well, and any other place finds one near it.
-    const corners = cornerTexture(g, slots).data;
+    const shared = { P: new Float32Array(g.P), slots, corners: cornerTexture(g, slots, grid) };
+    const c = new Float64Array(18);
     const middle = (o: number): [number, number, number] => {
-      const m = [0, 1, 2].map((c) => [0, 1, 2, 3, 4, 5].reduce((s, k) => s + corners[(o + k) * 4 + c]!, 0));
+      const sides = cornersAt(slots, shared.corners.data, g.P, o, c);
+      const m = [0, 0, 0];
+      for (let k = 0; k < sides * 3; k++) m[k % 3]! += c[k]!;
       const l = Math.hypot(...m);
       return m.map((x) => x / l) as [number, number, number];
     };
     // Where a small one's middle lies on the edge of a larger one, the larger one (a lower slot) is on top and wins.
-    for (const change of [t, transitionList(g, land, slots, B, tri, { previous: null, now: false, rock: false })]) {
+    for (const change of [t, transitionList(g, land, slots, B, tri, { previous: null, now: false, rock: false }, grid)]) {
       let own = 0, all = 0;
       for (let i = 0; i < change.list.length; i += 6 * 97) {
         const slot = change.list[i + 1]! & 1048575, mode = (change.list[i + 1]! >>> 20) & 7;
-        const at = hexagonAt(change.list, corners, middle(slot));
+        const at = hexagonAt(change.list, shared, middle(slot));
         const found = mode === 1 || mode === 3 ? at.leaves : at.stays;
         all++;
         if (found === i) own++;
@@ -125,8 +131,70 @@ describe('real sea on the globe', () => {
     }
     for (let i = 0; i < 400; i++) {
       const y = 1 - (2 * i + 1) / 400, r = Math.sqrt(1 - y * y);
-      expect(hexagonAt(t.list, corners, [r * Math.cos(i * 2.4), y, r * Math.sin(i * 2.4)]).stays).toBeGreaterThanOrEqual(0);
+      expect(hexagonAt(t.list, shared, [r * Math.cos(i * 2.4), y, r * Math.sin(i * 2.4)]).stays).toBeGreaterThanOrEqual(0);
     }
+  });
+});
+
+describe('triangles', () => {
+  it('the smallest are the sixths of the hexagons, each once; four fit into every larger one', () => {
+    const t = buildTriangles(g);
+    const seen = new Uint8Array(N6 * 6);
+    for (const q of t.sector) seen[q]!++;
+    // A pentagon has five sixths; every other sector is there exactly once.
+    for (let i = 0; i < N6 * 6; i++) expect(seen[i]).toBe(g.L[6].nb[i]! >= 0 ? 1 : 0);
+    const slots = cellSlots(), tex = cornerTexture(g, slots, t).data;
+    const at = (k: number, n: number) => {
+      const c = new Float64Array(18);
+      cornersAt(slots, tex, g.P, k ? slots.triAt[k]! + n * 3 : slots.triAt[0]! + t.sector[n]!, c);
+      return [0, 3, 6].map((o) => c.subarray(o, o + 3));
+    };
+    const key = (v: Float64Array) => [...v].map((x) => Math.round(x * 1e5)).join();
+    for (let k = 1; k <= 5; k++)
+      for (let n = 0; n < triCount(k); n += k > 3 ? 1 : 101) {
+        const big = at(k, n).map(key), small = [0, 1, 2, 3].map((j) => at(k - 1, n * 4 + j).map(key));
+        // Each corner of the large one belongs to one of the first three; the middle one has none of them.
+        expect(big.map((c) => small.slice(0, 3).filter((s) => s.includes(c)).length)).toEqual([1, 1, 1]);
+        expect(small[3]!.some((c) => big.includes(c))).toBe(false);
+        expect(new Set(small.flat()).size).toBe(6);
+      }
+    expect(middleOf(2, 0)).toBe(15);
+  });
+  it('real sea: all of it covered once, no land under a triangle, large ones in use, small ones along the coast', async () => {
+    const t = buildTriangles(g), slots = cellSlots();
+    const st = seaState(g, land, frameStep(await gunzip(file('./fixtures/frame-a.bin')), g.P, land));
+    const set = chooseCells(g, land, st, 'tri', slots, t).tris!;
+    const cover = new Uint8Array(T0), count = [0, 0, 0, 0, 0, 0];
+    for (let q = 0; q < set.items.length; q += 2) {
+      const k = set.items[q]!, n = set.items[q + 1]!;
+      count[k]!++;
+      for (let s = n * 4 ** k; s < (n + 1) * 4 ** k; s++) cover[s]!++;
+    }
+    for (let s = 0; s < T0; s++) expect(cover[s]).toBe(land[Math.floor(t.sector[s]! / 6)] ? 0 : 1);
+    console.log('triangles by size, smallest first:', count.join(', '));
+    for (const n of count) expect(n).toBeGreaterThan(0);
+    // The hexagon that gives a triangle its waves is its own.
+    const f = seaField(g, land, st, {}, { set, grid: t });
+    for (const v of [f.H, f.F, f.L]) expect(v.every(Number.isFinite)).toBe(true);
+  });
+  it('a change never opens the sea: what comes or leaves is always covered by something that stays long enough', async () => {
+    const t = buildTriangles(g), slots = cellSlots();
+    const a = seaState(g, land, frameStep(await gunzip(file('./fixtures/frame-a.bin')), g.P, land));
+    const b = seaState(g, land, frameStep(await gunzip(file('./fixtures/frame-b.bin')), g.P, land));
+    const A = chooseCells(g, land, a, 'tri', slots, t), B = chooseCells(g, land, b, 'tri', slots, t);
+    const list = transitionList(g, land, slots, A, B, { previous: null, now: false, rock: false }, t).list;
+    // Modes 0, 3 (until 0.72) and 4 (from 0.2) stand in full while others grow or shrink (0.2 to 0.7).
+    const full = new Uint8Array(T0), sectorOf = new Int32Array(N6 * 6);
+    t.sector.forEach((q, s) => (sectorOf[q] = s));
+    for (let i = 0; i < list.length; i += 6) {
+      const at = list[i + 1]! & 1048575, mode = (list[i + 1]! >>> 20) & 7;
+      if (at < slots.tri * 6 || mode === 1 || mode === 2) continue;
+      let k = 5;
+      while (at < slots.triAt[k]! || (k && at >= slots.triAt[k - 1]!)) k--;
+      const n = k ? (at - slots.triAt[k]!) / 3 : sectorOf[at - slots.triAt[0]!]!;
+      full.fill(1, n * 4 ** k, (n + 1) * 4 ** k);
+    }
+    for (let s = 0; s < T0; s++) if (!land[Math.floor(t.sector[s]! / 6)]) expect(full[s]).toBe(1);
   });
 });
 

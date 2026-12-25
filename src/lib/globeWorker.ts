@@ -5,6 +5,7 @@
  * Only a few steps are kept (fewer on phones), so all of them never sit in memory at once.
  */
 import { buildGrid } from './globeGrid';
+import { buildTriangles, type GlobeTriangles } from './globeTriangles';
 import { readLand } from './globeLand';
 import { openSource, type SeaSource } from '../data/source';
 import { seaState, phaseOf } from './globeSeaState';
@@ -33,6 +34,7 @@ let land: GlobeLand;
 let source: SeaSource;
 /** The step asked for before, to guess which way the time goes. */
 let asked = 0;
+let tri: GlobeTriangles;
 let slots: CellSlots;
 let keep = 12;
 let warm: Float32Array | undefined;
@@ -46,7 +48,7 @@ let ready: Promise<void> | null = null;
 
 const bytesOf = (...xs: ArrayBufferView[]) => xs.reduce((s, x) => s + x.byteLength, 0);
 function workerBytes(): number {
-  let b = bytesOf(g.P, g.up, g.tris4);
+  let b = bytesOf(g.P, g.up, g.tris6, tri.sector, ...tri.corners);
   for (const l of [2, 3, 4, 5, 6] as const) b += bytesOf(g.L[l].C, g.L[l].nb);
   for (const l of [2, 3, 4, 5] as const) b += g.near[l].byteLength;
   for (const v of Object.values(g.over)) for (const o of Object.values(v)) if (o) b += o.byteLength;
@@ -54,7 +56,7 @@ function workerBytes(): number {
   for (const e of cache.values()) {
     b += bytesOf(e.st.H, e.st.T, e.st.D, e.st.F, e.st.none);
     for (const f of Object.values(e.fields)) if (f) b += bytesOf(f.H, f.F, f.L);
-    for (const s of Object.values(e.sets)) if (s) b += s.list.byteLength + Object.values(s.on).reduce((q, o) => q + (o ? o.byteLength : 0), 0);
+    for (const s of Object.values(e.sets)) if (s) b += s.list.byteLength + Object.values(s.on).reduce((q, o) => q + (o ? o.byteLength : 0), 0) + (s.tris ? bytesOf(s.tris.items, s.tris.size) : 0);
   }
   return b;
 }
@@ -86,8 +88,9 @@ async function init(landUrl: string, dataUrl: string, phone: boolean, now: numbe
   const t2 = performance.now();
   source = await openSource(g, land.land, dataUrl, now);
   const t3 = performance.now();
-  slots = cellSlots(g);
-  const corners = cornerTexture(g, slots);
+  tri = buildTriangles(g);
+  slots = cellSlots();
+  const corners = cornerTexture(g, slots, tri);
   const mid = midTexture(g);
   const P = new Float32Array(g.P);
   const copy = { land: land.land.slice(), rgb: land.rgb.slice(), el: land.el.slice() };
@@ -125,13 +128,13 @@ self.onmessage = async (ev: MessageEvent) => {
     }
     const { e, cached } = found;
     const mode = m.mode as CellMode;
-    const set = (e.sets[mode] ??= chooseCells(g, land.land, e.st, mode, slots));
-    const field = (e.fields[mode] ??= seaField(g, land.land, e.st, set.on));
+    const set = (e.sets[mode] ??= chooseCells(g, land.land, e.st, mode, slots, tri));
+    const field = (e.fields[mode] ??= seaField(g, land.land, e.st, set.on, set.tris && { set: set.tris, grid: tri }));
     const was = m.now ? undefined : shown.get(m.globe);
     const rock = !!m.rock;
     // The lists "before" are the lists "after" the change before, unless the boats changed (then the gaps differ).
     const previous = was && was.rock === rock ? was.lists : null;
-    const t = transitionList(g, land.land, slots, was?.set ?? null, set, { previous, now: !!m.now, rock });
+    const t = transitionList(g, land.land, slots, was?.set ?? null, set, { previous, now: !!m.now, rock }, tri);
     shown.set(m.globe, { set, lists: t.after, rock });
     const list = t.list.slice();
     const lists = t.lists;

@@ -60,7 +60,7 @@ describe('grids and land', () => {
 
 describe('the test sea', () => {
   it('gives the full table of the README', () => {
-    const slots = cellSlots(g);
+    const slots = cellSlots();
     const want: Record<number, [number, number, number, number, number, number]> = {
       0: [0, 7, 306, 4992, 5051, 9.87],
       10: [0, 24, 360, 4644, 4985, 10.49],
@@ -84,7 +84,7 @@ describe('the test sea', () => {
   });
 
   it('every place at sea is covered in every forecast step, in every way of drawing', () => {
-    const slots = cellSlots(g);
+    const slots = cellSlots();
     for (const mode of ['size', 'even'] as CellMode[])
       for (let s = 0; s < 41; s++) {
         const set = chooseCells(g, land.land, states[s]!, mode, slots);

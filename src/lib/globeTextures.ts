@@ -1,5 +1,6 @@
 /** The data textures of the globe (handoff v7, engine.js: pack, paint and the corner texture). 256 cells per row. */
 import { LEVELS, N6 } from './globeGrid';
+import { TRI_SIZES, type GlobeTriangles } from './globeTriangles';
 import { BEVEL, FLAT_STAND, FLAT_SWELL, LAND_BASE, STAND, SWELL } from './globeCurves';
 import type { CellSlots } from '../types/CellSlots';
 import type { GlobeGrid } from '../types/GlobeGrid';
@@ -14,9 +15,9 @@ export const CORNER_ROW = 1024;
 /** The colour of sea without wave data: pale and cool, unlike any water or land. */
 const NO_DATA = [0.3, 0.38, 0.44];
 
-/** Corners of every cell of every level and of the triangles, one RGBA texel each (alpha: the bevel). Built once. */
-export function cornerTexture(g: GlobeGrid, slots: CellSlots): { data: Float32Array; width: number; height: number } {
-  const height = Math.ceil((slots.total * 6) / CORNER_ROW);
+/** Corners of every hexagon of every level and of the triangles from size 1, one RGBA texel each (alpha: the bevel). Built once. */
+export function cornerTexture(g: GlobeGrid, slots: CellSlots, tri: GlobeTriangles): { data: Float32Array; width: number; height: number } {
+  const height = Math.ceil(slots.corners / CORNER_ROW);
   const C = new Float32Array(CORNER_ROW * height * 4);
   for (const v of LEVELS) {
     const S = g.L[v].C;
@@ -28,13 +29,14 @@ export function cornerTexture(g: GlobeGrid, slots: CellSlots): { data: Float32Ar
       C[(o + i) * 4 + 3] = BEVEL[v];
     }
   }
-  const nt = g.tris4.length / 3;
-  for (let t = 0; t < nt; t++)
-    for (let k = 0; k < 6; k++) {
-      const v = g.tris4[t * 3 + (k >> 1)]!;
-      const o = (slots.tri + t) * 6 + k;
-      for (let c = 0; c < 3; c++) C[o * 4 + c] = g.P[v * 3 + c]!;
+  for (let k = 1; k <= TRI_SIZES; k++) {
+    const S = tri.corners[k]!;
+    const o = slots.triAt[k]!;
+    for (let i = 0; i < S.length / 3; i++) {
+      for (let c = 0; c < 3; c++) C[(o + i) * 4 + c] = S[i * 3 + c]!;
+      C[(o + i) * 4 + 3] = BEVEL[(7 - k) as 2 | 3 | 4 | 5 | 6];
     }
+  }
   return { data: C, width: CORNER_ROW, height };
 }
 

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { buildGrid, N6 } from '../src/lib/globeGrid';
+import { buildTriangles } from '../src/lib/globeTriangles';
 import { readLand } from '../src/lib/globeLand';
 import { TestSea } from '../src/lib/testSea';
 import { seaState, phaseOf } from '../src/lib/globeSeaState';
@@ -22,6 +23,7 @@ import type { TopMoment } from '../src/types/TopMoment';
 let g: GlobeGrid;
 let land: GlobeLand;
 const states: SeaState[] = [];
+let texture: Float32Array | undefined;
 
 beforeAll(() => {
   g = buildGrid();
@@ -40,8 +42,8 @@ const RIM_MOST = 0.99;
 
 /** One globe through a chain of steps, as the worker runs it: every change starts from the lists of the change before. */
 function* chain(rise: boolean, rock: boolean, seq: number[]) {
-  const slots = cellSlots(g);
-  const corners = cornerTexture(g, slots).data;
+  const slots = cellSlots();
+  const corners = (texture ??= cornerTexture(g, slots, buildTriangles(g)).data);
   const look = { rise, color: 'none' as const, limit: 5 };
   let was: { set: CellSet; lists: HangFinder } | null = null;
   let pa: Float32Array | null = null;
@@ -271,7 +273,7 @@ describe('edge hexagons, lists, core and holes (handoff v9)', () => {
   }, 600000);
 
   it('no holes while one step changes into the next (single steps and jumps)', () => {
-    const slots = cellSlots(g);
+    const slots = cellSlots();
     const pointsOf: Record<number, Map<number, number[]>> = {};
     for (const l of [2, 3, 4, 5] as const) {
       const mp = new Map<number, number[]>();

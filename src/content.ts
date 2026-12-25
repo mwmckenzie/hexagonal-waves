@@ -18,6 +18,8 @@ export const text = {
     { key: 'color', name: 'Color', text: 'high waves turn orange' },
   ] satisfies GlobeSwitch[],
   tabs: { layers: 'Layers', view: 'View' },
+  smaller: 'Make the time controls small',
+  larger: 'Show the time controls',
   hide: 'Hide panel',
   show: 'Show panel',
   view: {

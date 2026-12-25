@@ -1,8 +1,8 @@
 # Hexagonal Waves
 
-A home for projects that use hexagons for mapping and visualizing the physical characteristics of waves.
+A globe of hexagons that shows the real waves at sea, from four days back to six days ahead. Size is the time between waves, height is wave height, and motion is where they're going. Live ECMWF data, right in your browser.
 
-**[Open the globe](https://mwmckenzie.github.io/hexagonal-waves/)**: the real waves at sea, from four days back to six days ahead.
+**[Open the globe](https://mwmckenzie.github.io/hexagonal-waves/)**
 
 ![The globe](public/preview.jpg)
 

@@ -2,7 +2,7 @@
  * Drawing the globe with WebGL2 (handoff v7, engine.js: the GL part of HexGlobe). No libraries. It knows textures, the
  * instance list and the view; it does not know where the waves come from.
  */
-import { BEVEL_VERTS, FB, FLAT_VERTS, FS, VB, VS } from './globeShaders';
+import { BEVEL_VERTS, FB, FLAT_VERTS, FS, RING_VERTS, VB, VS } from './globeShaders';
 import { BASE } from './globeCurves';
 import { ROW, ROWS } from './globeTextures';
 import { ENTRY } from './globeHang';
@@ -18,6 +18,11 @@ interface Prog {
 /** Numbers per drawn instance, and entries per row of the list texture. */
 const PER = 5;
 const HANG_ROW = 1024;
+/** The ring around the selected hexagon: a white line with a dark edge, so it reads on sea, snow and orange alike. */
+const RING = [
+  { from: -1, to: 4, ink: [0.07, 0.07, 0.07, 0.8] },
+  { from: 0, to: 2.75, ink: [0.957, 0.973, 0.984, 1] },
+] as const;
 
 export class GlobeRenderer {
   private gl: WebGL2RenderingContext;
@@ -162,6 +167,14 @@ export class GlobeRenderer {
       if (big) this.bevelled = n;
     }
     this.count = n;
+    // The marked hexagons once more at the end, for their rings; not on the far side of the globe.
+    let rings = 0;
+    for (const i of d.marks) {
+      const v = m[i]! * 3, md = (m[i + 1]! >>> 20) & 7;
+      if ((d.mix >= 1 && (md === 1 || md === 3)) || P[v]! * zx + P[v + 1]! * zy + P[v + 2]! * zz < 0.02) continue;
+      for (let k = 0; k < PER; k++) I[(n + rings) * PER + k] = m[i + 1 + k]!;
+      rings++;
+    }
     gl.viewport(0, 0, W, H);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -179,7 +192,7 @@ export class GlobeRenderer {
     gl.useProgram(this.p.p);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
-    gl.bufferData(gl.ARRAY_BUFFER, I.subarray(0, n * PER), gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, I.subarray(0, (n + rings) * PER), gl.DYNAMIC_DRAW);
     (['corners', 'a', 'b', 'dirs', 'tint', 'mid', 'hang'] as const).forEach((k, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, this.tex[k]);
@@ -202,7 +215,28 @@ export class GlobeRenderer {
     if (this.bevelled) gl.drawArraysInstanced(gl.TRIANGLES, 0, BEVEL_VERTS, this.bevelled);
     this.from(this.bevelled);
     if (n > this.bevelled) gl.drawArraysInstanced(gl.TRIANGLES, 0, FLAT_VERTS, n - this.bevelled);
+    if (rings) this.rings(n, rings, 2 / (s * d.view.zoom));
     return true;
+  }
+
+  /** The rings: solid where they can be seen, faint where a higher hexagon stands in front. `px`: one CSS pixel. */
+  private rings(first: number, count: number, px: number): void {
+    const gl = this.gl, u = this.p.u;
+    this.from(first);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    for (const hidden of [true, false]) {
+      gl.depthFunc(hidden ? gl.GREATER : gl.LEQUAL);
+      for (const { from, to, ink } of RING) {
+        gl.uniform3f(u.ring!, from * px, to * px, 0.002);
+        gl.uniform4f(u.ink!, ink[0], ink[1], ink[2], ink[3] * (hidden ? 0.3 : 1));
+        gl.drawArraysInstanced(gl.TRIANGLES, BEVEL_VERTS, RING_VERTS, count);
+      }
+    }
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    gl.disable(gl.BLEND);
   }
 
   dispose(): void {

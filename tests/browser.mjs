@@ -115,7 +115,80 @@ async function oneMissing() {
   await close();
 }
 
-const parts = [published, phone, direct, nothing, oneMissing];
+/** Bottom of the panel's open half and top of the time controls. */
+const fits = (p) => p.evaluate(() => [Math.max(...[...document.querySelectorAll('.gw > div')].map((e) => e.getBoundingClientRect().bottom)), document.querySelector('.dock').getBoundingClientRect().top]);
+
+async function controls() {
+  const { page: p, errors, close } = await open({ width: 1366, height: 700 });
+  const globe = (f) => p.evaluate(`(${f})(document.querySelector('canvas').hexGlobe)`);
+  const dock = await p.locator('.dock').boundingBox();
+  check('controls: time controls are on the first screen', dock.y > 0 && dock.y + dock.height <= 700, `${Math.round(dock.y)} to ${Math.round(dock.y + dock.height)} of 700`);
+  await p.click('.sw1 >> nth=4');
+  let [end, top] = await fits(p);
+  check('controls: Layers ends above them', end <= top, `${Math.round(end)} and ${Math.round(top)}`);
+  await p.click('.tabs button >> nth=1');
+  [end, top] = await fits(p);
+  check('controls: View ends above them', end <= top, `${Math.round(end)} and ${Math.round(top)}`);
+  const seen = () => p.evaluate(() => +getComputedStyle(document.querySelector('.dock')).opacity);
+  await p.waitForFunction(() => +getComputedStyle(document.querySelector('.dock')).opacity < 0.62, null, { timeout: 9000 });
+  await p.hover('.dock');
+  await p.waitForTimeout(400);
+  check('controls: they fade when left alone and come back under the mouse', (await seen()) === 1);
+
+  await p.click('.play');
+  const c = await p.locator('canvas').boundingBox();
+  const pick = () => p.mouse.click(c.x + c.width * 0.72, c.y + c.height * 0.45);
+  await pick();
+  check('selection: one hexagon has the ring', (await globe('(g) => g.marks.length')) === 1 && (await p.locator('.x').count()) === 1);
+  await p.locator('.line input').fill('60');
+  await p.waitForFunction(() => document.querySelector('canvas').hexGlobe.stepNo === 60, null, { timeout: 15000 });
+  check('selection: stays when time moves on', (await globe('(g) => g.marks.length')) >= 1, await text(p, '.say'));
+  await p.click('.x');
+  check('selection: the x takes it away', (await globe('(g) => g.marks.length')) === 0 && (await p.locator('.x').count()) === 0);
+  await pick();
+  await p.keyboard.press('Escape');
+  check('selection: Escape does too', (await globe('(g) => g.marks.length')) === 0);
+
+  await p.click('.places .chip >> nth=3');
+  await p.waitForTimeout(1900);
+  const v = await globe('(g) => ({ ...g.view })');
+  check('view: goes to Portugal', Math.abs(v.lon + 13) < 0.1 && Math.abs(v.lat - 40) < 0.1 && v.zoom > 3, JSON.stringify(v));
+  for (const name of ['Rocking boats', 'Triangles', 'Hexagons', 'Pistons']) {
+    await p.click(`.vw >> text="${name}"`);
+    await p.waitForTimeout(1100);
+  }
+  check('view: shapes and movements, no list cut off', (await state(p)).crowd === 0);
+  await p.click('.hide');
+  await p.waitForTimeout(900);
+  check('view: without the panel the globe stands in the middle', Math.abs((await globe('(g) => g.view.cx'))) < 0.01 && !(await p.locator('.h1').isVisible()));
+  await p.click('.back');
+  check('view: the panel comes back', await p.locator('.h1').isVisible());
+  check('controls: no errors', !errors.length, errors.join('; '));
+  await close();
+}
+
+async function pinch() {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const p = await context.newPage();
+  await p.goto(SITE);
+  await p.waitForSelector('.globe.lit', { timeout: 45000 });
+  const zoom = () => p.evaluate(() => document.querySelector('canvas').hexGlobe.view.zoom);
+  const z0 = await zoom(), cdp = await context.newCDPSession(p);
+  const touch = (type, d) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: d ? [{ x: 195 - d, y: 480, id: 1 }, { x: 195 + d, y: 480, id: 2 }] : [] });
+  await touch('touchStart', 30);
+  for (let d = 35; d <= 80; d += 5) await touch('touchMove', d);
+  await touch('touchEnd');
+  await p.waitForTimeout(400);
+  check('phone: two fingers zoom', (await zoom()) > z0 * 1.8, `${z0.toFixed(2)} to ${(await zoom()).toFixed(2)}`);
+  const d = await p.locator('.dock').boundingBox();
+  check('phone: time controls are on the first screen', d.y + d.height <= 844);
+  await p.touchscreen.tap(195, 480);
+  await p.waitForTimeout(300);
+  check('phone: a tap selects', (await p.locator('.x').count()) === 1, await text(p, '.say'));
+  await context.close();
+}
+
+const parts = [controls, pinch, published, phone, direct, nothing, oneMissing];
 await Promise.all(parts.map((f) => f().catch((e) => check(f.name, false, e.message.split('\n')[0]))));
 await browser.close();
 await server?.close();

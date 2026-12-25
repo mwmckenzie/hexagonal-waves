@@ -30,9 +30,10 @@ import { credits, text as c } from './content';
 <style scoped>
 .stage {
   position: relative;
-  height: max(860px, 100svh);
+  height: max(680px, 100svh);
   background: var(--stage);
-  overflow: hidden;
+  /* Not "hidden": that would stop the time controls from staying at the bottom of the screen. */
+  overflow: clip;
 }
 .nav {
   display: flex;
@@ -101,7 +102,7 @@ dd {
 }
 @media (max-width: 700px) {
   .nav {
-    column-gap: 14px;
+    column-gap: 18px;
   }
   .nav b {
     font-size: 19px;

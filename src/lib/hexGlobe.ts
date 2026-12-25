@@ -9,6 +9,7 @@ import { GlobeRenderer } from './globeRenderer';
 import { joinGlobe } from './globeData';
 import { pack, paint } from './globeTextures';
 import { N6 } from './globeGrid';
+import { hexagonAt } from './globeMark';
 import { countsRealFrames, FrameGovernor } from './globeGovernor';
 import type { GlobeShared } from '../types/GlobeShared';
 import type { GlobeStepReply } from '../types/GlobeStepReply';
@@ -25,7 +26,23 @@ import type { GlobeStats } from '../types/GlobeStats';
 export const DIRECTIONS = 8;
 
 
+/** Higher than any hexagon stands (share of the radius), where the search for the hexagon under the pointer starts. */
+const HIGHEST = 1.13;
+/** How far the view can come in, times the size of the whole globe. */
+export const MAX_ZOOM = 8;
+type V3 = [number, number, number];
+
 export class HexGlobe {
+  /** The selected place, and the hexagons there (positions in the list). */
+  private place: V3 | null = null;
+  private marks: number[] = [];
+  private fly: { from: GlobeView; to: GlobeView; t: number; seconds: number } | null = null;
+  /** Pointers on the globe, for zooming with two fingers. */
+  private touch = new Map<number, { x: number; y: number }>();
+  /** The visitor turned the globe or zoomed with two fingers or the wheel. */
+  onMove: (() => void) | null = null;
+  /** Asked to zoom by a factor; the page keeps the limits. */
+  onZoom: ((by: number) => void) | null = null;
   readonly view: GlobeView;
   private o: GlobeOptions;
   private r: GlobeRenderer;
@@ -128,6 +145,41 @@ export class HexGlobe {
     this.wake(true);
   }
 
+  /** Moves the view smoothly (at once with reduced motion). */
+  flyTo(to: Partial<GlobeView>, seconds = 1.1): void {
+    this.vx = 0;
+    const goal = { ...this.view, ...to };
+    // The short way round.
+    goal.lon = this.view.lon + ((((goal.lon - this.view.lon) % 360) + 540) % 360) - 180;
+    if (this.still || !seconds) {
+      this.fly = null;
+      Object.assign(this.view, goal);
+    } else this.fly = { from: { ...this.view }, to: goal, t: 0, seconds };
+    this.wake(true);
+  }
+
+  /** Takes the selection away. */
+  deselect(): void {
+    this.place = null;
+    this.mark();
+    this.wake(true);
+  }
+
+  /** The waves of the selected hexagon in the step shown now, or null when none is selected. */
+  get selected(): GlobeReading | null {
+    const i = this.marks[0];
+    return i === undefined || !this.list ? null : this.read(this.list[i]!);
+  }
+
+  /** Looks up the hexagons at the selected place. */
+  private mark(): void {
+    this.marks = [];
+    if (!this.place || !this.list) return;
+    const { stays, leaves } = hexagonAt(this.list, this.shared.corners.data, this.place);
+    if (stays >= 0) this.marks.push(stays);
+    if (leaves >= 0) this.marks.push(leaves);
+  }
+
   get seenNow(): boolean {
     return this.seen;
   }
@@ -162,6 +214,7 @@ export class HexGlobe {
     this.r.setHang(rep.lists);
     this.list = rep.list;
     this.lists = rep.lists;
+    this.mark();
     this.stats.mostAbove = Math.max(this.stats.mostAbove, rep.most);
     this.stats.crowd += rep.crowd;
     this.stepNo = rep.step;
@@ -173,7 +226,7 @@ export class HexGlobe {
   }
 
   private busy(): boolean {
-    return this.mix < 1 || !!this.drag || Math.abs(this.vx) > 0.01 || (!this.still && this.o.move);
+    return this.mix < 1 || !!this.fly || !!this.drag || Math.abs(this.vx) > 0.01 || (!this.still && this.o.move);
   }
 
   /** Starts the loop if anything moves; `once` draws at least one frame. */
@@ -196,7 +249,14 @@ export class HexGlobe {
       this.t0 = t;
       if (!this.still) this.time += dt * 1.5;
       if (this.mix < 1) this.mix = Math.min(1, this.mix + dt / this.o.fade);
-      if (!this.drag) {
+      if (this.fly) {
+        const { from, to, seconds } = this.fly;
+        const u = (this.fly.t = Math.min(1, this.fly.t + dt / seconds)), e = u * u * (3 - 2 * u);
+        for (const k of ['lon', 'lat', 'cx', 'cy'] as const) this.view[k] = from[k] + (to[k] - from[k]) * e;
+        // Zoom by equal factors, so it feels even.
+        this.view.zoom = from.zoom * Math.pow(to.zoom / from.zoom, e);
+        if (u >= 1) this.fly = null;
+      } else if (!this.drag) {
         this.view.lon += this.vx * dt;
         this.vx *= Math.exp(-dt * 2.2);
       }
@@ -221,6 +281,7 @@ export class HexGlobe {
       rock: this.o.rock,
       ratio: this.stats.ratio,
       cull: this.stats.cull,
+      marks: this.marks,
     });
     if (!ok) return;
     this.stats.cells = this.r.count;
@@ -299,18 +360,39 @@ export class HexGlobe {
     const c = this.cv;
     c.style.touchAction = 'pan-y';
     c.addEventListener('pointerdown', (e) => {
+      this.touch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.fly = null;
+      if (this.touch.size > 1) {
+        // Two fingers zoom; they do not turn or pick.
+        this.drag = null;
+        c.setPointerCapture(e.pointerId);
+        return;
+      }
       this.drag = { x: e.clientX, y: e.clientY, lo: this.view.lon, la: this.view.lat, m: 0, t: e.timeStamp, px: e.clientX };
       c.setPointerCapture(e.pointerId);
       this.vx = 0;
       this.wake(true);
     });
     c.addEventListener('pointermove', (e) => {
+      const at = this.touch.get(e.pointerId);
+      if (at && this.touch.size === 2) {
+        const wide = () => {
+          const [a, b] = [...this.touch.values()];
+          return Math.max(20, Math.hypot(a!.x - b!.x, a!.y - b!.y));
+        };
+        const before = wide();
+        at.x = e.clientX;
+        at.y = e.clientY;
+        this.onZoom?.(wide() / before);
+        return;
+      }
       const d = this.drag;
       if (!d) return;
       const k = 57.3 / (this.r.geo.s * 0.5 * this.view.zoom);
       d.m = Math.max(d.m, Math.hypot(e.clientX - d.x, e.clientY - d.y));
       this.view.lon = d.lo - (e.clientX - d.x) * k;
       if (e.pointerType !== 'touch') this.view.lat = Math.max(-80, Math.min(80, d.la + (e.clientY - d.y) * k));
+      if (d.m >= 5) this.onMove?.();
       const dt = (e.timeStamp - d.t) / 1000;
       if (dt > 0.02) {
         d.v = (-(e.clientX - d.px) * k) / dt;
@@ -320,6 +402,7 @@ export class HexGlobe {
       this.wake(true);
     });
     const up = (e: PointerEvent) => {
+      this.touch.delete(e.pointerId);
       const d = this.drag;
       this.drag = null;
       if (!d) return;
@@ -330,12 +413,30 @@ export class HexGlobe {
     c.addEventListener('pointerup', up);
     c.addEventListener('pointercancel', up);
     c.addEventListener('lostpointercapture', up);
+    // Ctrl and the wheel, or two fingers on a touchpad. The wheel alone scrolls the page.
+    c.addEventListener(
+      'wheel',
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        this.onZoom?.(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.008));
+      },
+      { passive: false },
+    );
     c.addEventListener('keydown', (e) => {
+      if (e.key === '+' || e.key === '=' || e.key === '-') {
+        e.preventDefault();
+        this.onZoom?.(e.key === '-' ? 1 / 1.25 : 1.25);
+      }
       const k = ({ ArrowLeft: [-8, 0], ArrowRight: [8, 0], ArrowUp: [0, 6], ArrowDown: [0, -6] } as Record<string, [number, number]>)[e.key];
       if (k) {
         e.preventDefault();
-        this.view.lon += k[0];
-        this.view.lat = Math.max(-80, Math.min(80, this.view.lat + k[1]));
+        // Smaller steps from nearby.
+        const by = Math.min(1, 1 / this.view.zoom);
+        this.fly = null;
+        this.view.lon += k[0] * by;
+        this.view.lat = Math.max(-80, Math.min(80, this.view.lat + k[1] * by));
+        this.onMove?.();
         this.wake(true);
       }
       if (e.key === 'Enter' || e.key === ' ') {
@@ -346,26 +447,48 @@ export class HexGlobe {
     });
   }
 
-  /** The place under a point of the screen, or null off the globe. */
+  /**
+   * Selects the hexagon under a point of the screen, or none off the globe. Hexagons stand up from the globe, so the
+   * search goes from in front of the globe inwards until it meets the top of one.
+   */
   pick(X: number, Y: number): GlobeReading | null {
-    const b = this.cv.getBoundingClientRect(), g = this.r.geo;
+    this.place = this.placeAt(X, Y);
+    this.mark();
+    this.wake(true);
+    return this.selected;
+  }
+
+  private placeAt(X: number, Y: number): V3 | null {
+    const b = this.cv.getBoundingClientRect(), g = this.r.geo, top = this.pB;
+    if (!top) return null;
     const x = ((((X - b.left) / b.width) * 2 - 1 - this.view.cx) * g.vw) / this.view.zoom;
     const y = ((1 - ((Y - b.top) / b.height) * 2 - this.view.cy) * g.vh) / this.view.zoom;
-    const rr = Math.hypot(x, y);
-    if (rr > 1) return null;
-    const z = Math.sqrt(1 - rr * rr);
+    const rr = x * x + y * y;
+    if (rr >= HIGHEST * HIGHEST) return null;
     const M = GlobeRenderer.rot(this.view.lon, this.view.lat);
-    const v = [M[0]! * x + M[1]! * y + M[2]! * z, M[3]! * x + M[4]! * y + M[5]! * z, M[6]! * x + M[7]! * y + M[8]! * z];
+    const end = rr < 1 ? Math.sqrt(1 - rr) : 0;
+    for (let z = Math.sqrt(HIGHEST * HIGHEST - rr); ; z -= 0.004) {
+      const last = z <= end;
+      if (last) z = end;
+      const l = Math.sqrt(rr + z * z);
+      const v = [0, 3, 6].map((k) => (M[k]! * x + M[k + 1]! * y + M[k + 2]! * z) / l) as V3;
+      if (l <= 1 + top[this.nearest(v) * 4]! || (last && rr < 1)) return v;
+      if (last) return null;
+    }
+  }
+
+  /** The level-6 point nearest to a direction. */
+  private nearest(v: V3): number {
     const P = this.shared.P;
     let n = 0, d = -2;
     for (let i = 0; i < N6; i++) {
-      const q = P[i * 3]! * v[0]! + P[i * 3 + 1]! * v[1]! + P[i * 3 + 2]! * v[2]!;
+      const q = P[i * 3]! * v[0] + P[i * 3 + 1]! * v[1] + P[i * 3 + 2]! * v[2];
       if (q > d) {
         d = q;
         n = i;
       }
     }
-    return this.read(n);
+    return n;
   }
 
   /** The waves at level-6 point n in the step shown now. */

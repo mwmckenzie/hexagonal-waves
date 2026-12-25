@@ -6,6 +6,8 @@ A home for projects that use hexagons for mapping and visualizing the physical c
 
 ![The globe](public/preview.jpg)
 
+Pick a hexagon to read its waves. The *View* tab goes to places, zooms (also with two fingers, Ctrl and the wheel, or + and -), and switches to triangles or rocking boats.
+
 Larger hexagons stand for a longer time between waves, higher ones for higher waves, and they move the way the waves go. The globe comes from [a hackathon project of 2022](https://mwmckenzie.github.io/hexagon-globe/), where its storms are made up. Here they are real.
 
 ## The data

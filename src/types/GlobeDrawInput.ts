@@ -11,4 +11,6 @@ export interface DrawInput {
   ratio: number;
   /** Cells whose centre lies further behind the edge than this (dot with the view direction) are skipped. */
   cull: number;
+  /** Positions in the instance list of the hexagons with a ring around them (globeMark.ts). */
+  marks: number[];
 }

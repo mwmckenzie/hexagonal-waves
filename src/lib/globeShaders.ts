@@ -18,12 +18,14 @@ export const GROOVE = 0.0008;
 /** Vertices per hexagon without and with a real bevel. */
 export const FLAT_VERTS = 54;
 export const BEVEL_VERTS = 90;
+/** After those: the ring around the selected hexagon. */
+export const RING_VERTS = 36;
 
 export const VS = `#version 300 es
 #define SOFT .0008
 #define GROOVE .0008
 precision highp float; precision highp int; precision highp sampler2D;
-layout(location=0) in uvec4 id; layout(location=1) in uint paintBy; uniform sampler2D corners, a, b, dirs, tint, mid, hang; uniform mat3 rot; uniform vec4 view; uniform float mixAB, time, motion, rock, base; uniform vec2 pan; uniform int triAt;
+layout(location=0) in uvec4 id; layout(location=1) in uint paintBy; uniform sampler2D corners, a, b, dirs, tint, mid, hang; uniform mat3 rot; uniform vec4 view; uniform float mixAB, time, motion, rock, base; uniform vec2 pan; uniform int triAt; uniform vec3 ring;
 out vec3 vP; out float vE, vS, vD, vL; flat out vec3 vC, vN, vO; flat out float vSea, vB;
 vec4 cell(sampler2D s, int i){ return texelFetch(s, ivec2(i & 255, i >> 8), 0); }
 vec4 corner(int i){ return texelFetch(corners, ivec2(i & 1023, i >> 10), 0); }
@@ -35,17 +37,17 @@ float sunk;
 float low(uint h, vec3 e, vec3 n){ int c = int(h & 15u), p = int(h >> 4); sunk = 0.; if (c == 0) return surf(p, e) / dot(e, n); float v[12], m = 9., lip = 9.; for (int j = 0; j < c; j++) { vec4 q = texelFetch(hang, ivec2((p + j) & 1023, (p + j) >> 10), 0); int i = int(q.x); v[j] = surf(i, e) / dot(e, cell(mid, i).xyz) - q.y; m = min(m, v[j]); if (j > 0) lip = min(lip, v[j]); } float s = 0.; for (int j = 0; j < c; j++) s += exp((m - v[j]) / SOFT); float t = m - SOFT * log(s); sunk = lip - t; return t; }
 void main(){ int g = int(id.x & 1048575u), mode = int(id.x >> 20 & 7u), v = gl_VertexID; vec4 C = cell(tint, int(paintBy)); float m = mixAB, turn = smoothstep(.2, .7, m); float keep = mode == 1 ? 1. - turn : mode == 2 ? turn : mode == 3 ? 1. - step(.72, m) : mode == 4 ? step(.2, m) : 1.;
   /* t: the edge this triangle belongs to; k: the corner; top: 1 on the top, 0 at the foot; out1: 1 at the outer end of the bevel. */
-  int k, t; float top = 1., rim = 1., out1 = 0.; bool side = v >= 18 && v < 54, bev = v >= 54;
-  if (v < 18) { t = v / 3; int q = v % 3; rim = q == 0 ? 0. : 1.; k = q == 2 ? (t + 1) % 6 : t; } else { t = (v - 18) / 6 % 6; int q = (v - 18) % 6; k = (q == 1 || q == 2 || q == 4) ? (t + 1) % 6 : t; float foot = (q == 2 || q == 4 || q == 5) ? 0. : 1.; if (bev) out1 = foot; else { top = foot; out1 = 1.; } }
+  int k, t; float top = 1., rim = 1., out1 = 0.; bool side = v >= 18 && v < 54, mark = v >= 90, bev = v >= 54 && !mark;
+  if (v < 18) { t = v / 3; int q = v % 3; rim = q == 0 ? 0. : 1.; k = q == 2 ? (t + 1) % 6 : t; } else { t = (v - 18) / 6 % 6; int q = (v - 18) % 6; k = (q == 1 || q == 2 || q == 4) ? (t + 1) % 6 : t; float foot = (q == 2 || q == 4 || q == 5) ? 0. : 1.; if (mark) rim = foot; else if (bev) out1 = foot; else { top = foot; out1 = 1.; } }
   vec3 n = vec3(0.); for (int j = 0; j < 6; j++) n += corner(g + j).xyz; n = normalize(n); vec4 c4 = corner(g + k); vec3 c = c4.xyz; float R = length(c - n), wide = c4.w * keep;
-  float full = (C.a > .5 ? .985 : max(.95, 1. - GROOVE / R)) * keep, inner = full - wide / (R * .866); vec3 p = rim > .5 ? n + (c - n) * (out1 > .5 ? full : inner) : n; vec3 e = normalize(p), nn = g >= triAt ? n : cell(mid, int(paintBy)).xyz; float r = base, dk = 0.;
-  if (top > .5) { if (m >= 1.) { r = low(id.z, e, nn); dk = sunk; } else { float U = low(id.w, e, nn); dk = sunk; float x = mode == 2 || mode == 4 ? U - .045 * (1. - smoothstep(0., .2, m)) : mix(low(id.y, e, nn), U, smoothstep(0., .2, m)); r = mode == 1 || mode == 3 ? x : mix(x, low(id.z, e, nn), smoothstep(.7, 1., m)); } r -= out1 * wide; }
+  float full = (C.a > .5 ? .985 : max(.95, 1. - GROOVE / R)) * keep, inner = full - wide / (R * .866); vec3 p = rim > .5 ? n + (c - n) * (out1 > .5 ? full : inner) : n; /* The ring lies outside the edge, from ring.x (rim 0) to ring.y (rim 1), and a little above the top; the factor makes it as wide along the edges as at the corners. */ if (mark) p = n + (c - n) * (full + mix(ring.x, ring.y, rim) / R * (g >= triAt ? 2. : 1.15) * step(.01, keep)); vec3 e = normalize(p), nn = g >= triAt ? n : cell(mid, int(paintBy)).xyz; float r = base, dk = 0.;
+  if (top > .5) { if (m >= 1.) { r = low(id.z, e, nn); dk = sunk; } else { float U = low(id.w, e, nn); dk = sunk; float x = mode == 2 || mode == 4 ? U - .045 * (1. - smoothstep(0., .2, m)) : mix(low(id.y, e, nn), U, smoothstep(0., .2, m)); r = mode == 1 || mode == 3 ? x : mix(x, low(id.z, e, nn), smoothstep(.7, 1., m)); } r -= out1 * wide; if (mark) r += ring.z; }
   vec3 ed = normalize(corner(g + t).xyz + corner(g + (t + 1) % 6).xyz); vec3 o = ed - nn * dot(ed, nn);
-  vec3 q = rot * (e * r); vP = q; vN = rot * nn; vO = rot * (o / max(1e-6, length(o))); vC = C.rgb; vE = rim; vS = side ? top : 2.; vB = bev ? 2. : c4.w > 0. ? 0. : 1.; vSea = 1. - step(.5, C.a); vD = dk; vec4 wa = cell(a, int(paintBy)), wb = cell(b, int(paintBy)); vL = vSea * .5 * sqrt(max(0., mix(wa.w, wb.w, m)) / .0304) * motion * sin(mix(wa.y, wb.y, m) - time); float z = view.z; gl_Position = vec4((q.x * z / view.x + pan.x), (q.y * z / view.y + pan.y), -q.z * .4, 1.); }`;
+  vec3 q = rot * (e * r); vP = q; vN = rot * nn; vO = rot * (o / max(1e-6, length(o))); vC = C.rgb; vE = rim; vS = side ? top : 2.; vB = mark ? 3. : bev ? 2. : c4.w > 0. ? 0. : 1.; vSea = 1. - step(.5, C.a); vD = dk; vec4 wa = cell(a, int(paintBy)), wb = cell(b, int(paintBy)); vL = vSea * .5 * sqrt(max(0., mix(wa.w, wb.w, m)) / .0304) * motion * sin(mix(wa.y, wb.y, m) - time); float z = view.z; gl_Position = vec4((q.x * z / view.x + pan.x), (q.y * z / view.y + pan.y), -q.z * .4, 1.); }`;
 
 export const FS = `#version 300 es
-precision highp float; in vec3 vP; in float vE, vS, vD, vL; flat in vec3 vC, vN, vO; flat in float vSea, vB; out vec4 o; uniform vec3 sun; uniform float tilt;
-void main(){ float side = 1. - step(1.5, vS); vec3 f = normalize(cross(dFdx(vP), dFdy(vP))); if (f.z < 0.) f = -f; vec3 up = normalize(vP);
+precision highp float; in vec3 vP; in float vE, vS, vD, vL; flat in vec3 vC, vN, vO; flat in float vSea, vB; out vec4 o; uniform vec3 sun; uniform float tilt; uniform vec4 ink;
+void main(){ if (vB > 2.5) { o = ink; return; } float side = 1. - step(1.5, vS); vec3 f = normalize(cross(dFdx(vP), dFdy(vP))); if (f.z < 0.) f = -f; vec3 up = normalize(vP);
   /* The light follows the round sea, not the flat face: so a large hexagon has the same sheen as the many small ones it stands for. A boat's tilt stays. */
   vec3 top = tilt < .5 || vB > 1.5 ? vN : f; if (vSea > .5) top = normalize(top + (up - vN) * .92);
   /* The bevel: a real face (vB 2), or for the smallest ones the outer 15 percent of the top, drawn by the light. */

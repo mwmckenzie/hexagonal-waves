@@ -5,6 +5,8 @@ import { buildGrid, cellAt, N6 } from '../src/lib/globeGrid';
 import { readLand } from '../src/lib/globeLand';
 import { cellSlots, chooseCells } from '../src/lib/globeCells';
 import { transitionList } from '../src/lib/globeHang';
+import { hexagonAt } from '../src/lib/globeMark';
+import { cornerTexture } from '../src/lib/globeTextures';
 import { phaseOf, seaState } from '../src/lib/globeSeaState';
 import { readGrib } from '../src/data/grib';
 import { frameStep, gunzip, gzip, NONE, packFrame } from '../src/data/frame';
@@ -97,6 +99,34 @@ describe('real sea on the globe', () => {
     for (const l of [2, 3, 4, 5] as const) expect(A.on[l]!.some((v) => v)).toBe(true);
     const t = transitionList(g, land, slots, A, B, { previous: null, now: false, rock: false });
     expect(t.crowd).toBe(0);
+    // Boats and triangles come from the View tab.
+    const tri = chooseCells(g, land, b, 'tri', slots);
+    expect(transitionList(g, land, slots, A, B, { previous: null, now: false, rock: true }).crowd).toBe(0);
+
+    // The middle of every hexagon in use finds that hexagon, during a change as well, and any other place finds one near it.
+    const corners = cornerTexture(g, slots).data;
+    const middle = (o: number): [number, number, number] => {
+      const m = [0, 1, 2].map((c) => [0, 1, 2, 3, 4, 5].reduce((s, k) => s + corners[(o + k) * 4 + c]!, 0));
+      const l = Math.hypot(...m);
+      return m.map((x) => x / l) as [number, number, number];
+    };
+    // Where a small one's middle lies on the edge of a larger one, the larger one (a lower slot) is on top and wins.
+    for (const change of [t, transitionList(g, land, slots, B, tri, { previous: null, now: false, rock: false })]) {
+      let own = 0, all = 0;
+      for (let i = 0; i < change.list.length; i += 6 * 97) {
+        const slot = change.list[i + 1]! & 1048575, mode = (change.list[i + 1]! >>> 20) & 7;
+        const at = hexagonAt(change.list, corners, middle(slot));
+        const found = mode === 1 || mode === 3 ? at.leaves : at.stays;
+        all++;
+        if (found === i) own++;
+        else expect(change.list[found + 1]! & 1048575).toBeLessThan(slot);
+      }
+      expect(own / all).toBeGreaterThan(0.9);
+    }
+    for (let i = 0; i < 400; i++) {
+      const y = 1 - (2 * i + 1) / 400, r = Math.sqrt(1 - y * y);
+      expect(hexagonAt(t.list, corners, [r * Math.cos(i * 2.4), y, r * Math.sin(i * 2.4)]).stays).toBeGreaterThanOrEqual(0);
+    }
   });
 });
 
